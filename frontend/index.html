@@ -20,6 +20,7 @@
     <div class="card">
       <h1>场台总览</h1>
       <div class="hero-note" id="blurb">加载中…</div>
+      <div id="alignment_alert"></div>
       <div class="grid four" id="stats"></div>
     </div>
 
@@ -50,11 +51,15 @@
         .join("");
 
       const dash = await HP.api("/api/dashboard");
+      const misaligned = dash.grades.misaligned_count || 0;
+      document.getElementById("alignment_alert").innerHTML = misaligned > 0
+        ? `<div class="hero-note gate-bad">账实错位告警：发现 <strong>${misaligned}</strong> 张正式定级证绑定的桶批缺封存戳，请前往「定级」页红标核验，正式定级计数已剔除错位证。</div>`
+        : `<div class="hero-note gate-ok">封存戳与正式定级证账实对齐：正式 ${dash.grades.formal_count} 张，影子 ${dash.grades.shadow_count} 张。</div>`;
       const cells = [
         ["蜂群", dash.yard.colony_count, "已锁 " + dash.yard.locked_count],
         ["摇蜜场次", dash.sessions.total, "进行中 " + dash.sessions.open_sessions],
         ["封存桶批", dash.drums.sealed_fills, "余蜜 " + dash.drums.residual_kg_total + " kg"],
-        ["正式定级", dash.grades.formal_count, "影子 " + dash.grades.shadow_count],
+        ["正式定级", dash.grades.formal_count, "影子 " + dash.grades.shadow_count + (misaligned ? " · 错位 " + misaligned : "")],
       ];
       document.getElementById("stats").innerHTML = cells
         .map(

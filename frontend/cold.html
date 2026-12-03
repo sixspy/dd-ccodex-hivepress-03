@@ -74,9 +74,9 @@
       );
       HP.fillSelect(
         document.getElementById("ticket_id"),
-        tickets.filter((t) => !t.is_shadow && t.status === "正式"),
+        tickets.filter((t) => !t.is_shadow && t.status === "正式" && t.seal_aligned !== false),
         "id",
-        (t) => `${t.ticket_code} · ${t.grade} · ${t.drum_code}`
+        (t) => `${t.ticket_code} · ${t.grade} · ${t.drum_code} · 戳${(t.fill_seal_token || "").slice(0, 8)}`
       );
       document.getElementById("placements").innerHTML = placements
         .map(

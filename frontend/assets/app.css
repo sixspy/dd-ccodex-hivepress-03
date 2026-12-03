@@ -106,3 +106,16 @@ th { color: var(--muted); font-weight: 650; }
   padding: 8px 12px; background: #fff7ea; border-radius: 0 10px 10px 0;
   margin: 8px 0 14px;
 }
+.hero-note.gate-ok { border-left-color: var(--leaf); background: #eef5e9; color: #2c4a29; }
+.hero-note.gate-warn { border-left-color: var(--amber); background: #fff7ea; color: #6b4a12; }
+.hero-note.gate-bad { border-left-color: var(--warn); background: #fbeae6; color: #7a2418; font-weight: 600; }
+
+.badge.shadow { background: #e6e9f2; color: #3a4a6b; }
+.badge.stamp {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+tr.row-misaligned td { background: #fdf0ed; }
+tr.row-misaligned:hover td { background: #fbe4de; }
+button:disabled#issue { background: #b9b2a4; color: #f7f3ea; cursor: not-allowed; opacity: 0.85; }

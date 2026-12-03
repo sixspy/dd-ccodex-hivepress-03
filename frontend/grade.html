@@ -28,10 +28,12 @@
       </div>
       <div class="card">
         <h2>出定级证</h2>
+        <p class="muted">正式定级证必须绑定带封存戳的已封存桶批；封存校验与落表在服务端同一事务内完成。</p>
         <label>证号</label><input id="ticket_code" placeholder="G-001" />
         <label>桶批</label><select id="fill_id2"></select>
-        <label><input id="as_shadow" type="checkbox" /> 影子定级证（待封存后升正）</label>
-        <div class="row"><button id="issue">出具</button></div>
+        <div id="seal_gate" class="hero-note gate-bad">封存状态加载中…</div>
+        <label><input id="as_shadow" type="checkbox" /> 影子定级证（仅落影子匣，封存齐套后原子升正）</label>
+        <div class="row"><button id="issue" type="button">出具正式定级证</button></div>
       </div>
     </div>
 
@@ -44,9 +46,10 @@
     </div>
 
     <div class="card">
-      <h2>定级证</h2>
+      <h2>定级证（封存戳与证号同屏核对）</h2>
+      <p class="muted">每行同屏给出证号与封存戳令牌；红色「错位·缺封戳」表示正式证与封存戳账实错位，正式区不计入。</p>
       <table>
-        <thead><tr><th>证号</th><th>桶批</th><th>等级</th><th>状态</th><th>操作</th></tr></thead>
+        <thead><tr><th>证号</th><th>桶批</th><th>等级</th><th>状态</th><th>封存戳</th><th>操作</th></tr></thead>
         <tbody id="tickets"></tbody>
       </table>
     </div>
@@ -56,12 +59,59 @@
     if (!HP.requireAuth()) throw 0;
     HP.mountNav("grade");
 
+    let fills = [];
+    const issueSel = document.getElementById("fill_id2");
+    const issueBtn = document.getElementById("issue");
+    const shadowChk = document.getElementById("as_shadow");
+    const gate = document.getElementById("seal_gate");
+
+    function stampShort(tok) {
+      return tok ? String(tok).slice(0, 8) : "";
+    }
+
+    function selectedFill() {
+      const id = Number(issueSel.value);
+      return fills.find((f) => f.id === id) || null;
+    }
+
+    // 出证闸：未封存桶批在「正式」路径下一律红闸 + 禁用出具，绝不映成可出证假绿。
+    function updateIssueGate() {
+      const f = selectedFill();
+      if (shadowChk.checked) {
+        gate.className = "hero-note gate-warn";
+        gate.textContent =
+          "影子定级证：仅沉入影子定级匣，不触正式区；桶批封存齐套后由服务端事务原子升正。";
+        issueBtn.disabled = false;
+        return;
+      }
+      if (f && f.sealed && f.seal_token) {
+        gate.className = "hero-note gate-ok";
+        gate.textContent = `封存戳齐全：${stampShort(f.seal_token)}（${(f.sealed_at || "").slice(0, 19)}），可出具正式定级证。`;
+        issueBtn.disabled = false;
+      } else {
+        gate.className = "hero-note gate-bad";
+        gate.textContent =
+          "该桶批尚未正式封存、缺封存戳：禁止出具正式定级证（服务端同事务拒写，正式定级区零新增行）。";
+        issueBtn.disabled = true;
+      }
+    }
+
     async function refresh() {
-      const fills = await HP.api("/api/fills");
+      fills = await HP.api("/api/fills");
       const sealed = fills.filter((f) => f.sealed);
       const label = (f) => `${f.fill_code} · ${f.drum_code}`;
       HP.fillSelect(document.getElementById("fill_id"), sealed, "id", label);
-      HP.fillSelect(document.getElementById("fill_id2"), fills, "id", (f) => `${label(f)}${f.sealed ? "" : "（未封）"}`);
+
+      const cur = issueSel.value;
+      issueSel.innerHTML = fills
+        .map((f) => {
+          const ok = !!(f.sealed && f.seal_token);
+          const tag = ok ? ` · 戳${stampShort(f.seal_token)}` : "（未封·禁正式出证）";
+          return `<option value="${f.id}" data-sealed="${ok ? 1 : 0}" data-token="${HP.escapeHtml(f.seal_token || "")}">${HP.escapeHtml(label(f))}${tag}</option>`;
+        })
+        .join("");
+      if (cur) issueSel.value = cur;
+
       const samples = await HP.api("/api/samples");
       const tickets = await HP.api("/api/grades");
       document.getElementById("samples").innerHTML = samples
@@ -72,15 +122,27 @@
         .join("");
       document.getElementById("tickets").innerHTML = tickets
         .map((t) => {
-          const promote =
-            t.is_shadow
-              ? `<button data-promote="${t.id}" type="button">升正</button>`
-              : HP.badge("正式", "seal");
-          return `<tr>
+          const promote = t.is_shadow
+            ? `<button data-promote="${t.id}" type="button">升正</button>`
+            : "";
+          let statusCell;
+          let stampCell;
+          if (t.misaligned) {
+            statusCell = HP.badge("错位正式证", "bad");
+            stampCell = `<span class="badge bad" title="正式证绑定的桶批缺封存戳：${HP.escapeHtml(t.fill_code)}">错位·缺封戳</span>`;
+          } else if (t.is_shadow) {
+            statusCell = HP.badge("影子", "shadow");
+            stampCell = `<span class="muted">影子·待封存</span>`;
+          } else {
+            statusCell = HP.badge("正式", "seal");
+            stampCell = `<span class="badge seal stamp" title="封存戳令牌 ${HP.escapeHtml(t.fill_seal_token || "")} · ${HP.escapeHtml((t.fill_sealed_at || "").slice(0, 19))}">戳 ${HP.escapeHtml(stampShort(t.fill_seal_token)) || "—"}</span>`;
+          }
+          return `<tr class="${t.misaligned ? "row-misaligned" : ""}">
             <td>${HP.escapeHtml(t.ticket_code)}</td>
             <td>${HP.escapeHtml(t.fill_code)}</td>
             <td>${HP.escapeHtml(t.grade)}</td>
-            <td>${HP.escapeHtml(t.status)}</td>
+            <td>${statusCell}</td>
+            <td>${stampCell}</td>
             <td>${promote}</td>
           </tr>`;
         })
@@ -96,7 +158,11 @@
           }
         };
       });
+      updateIssueGate();
     }
+
+    issueSel.addEventListener("change", updateIssueGate);
+    shadowChk.addEventListener("change", updateIssueGate);
 
     document.getElementById("sample").onclick = async () => {
       const m = document.getElementById("moisture_pct").value;
@@ -118,16 +184,26 @@
     };
 
     document.getElementById("issue").onclick = async () => {
+      if (issueBtn.disabled) {
+        HP.toast("未封存桶批禁出正式定级证", true);
+        return;
+      }
+      const f = selectedFill();
+      if (!shadowChk.checked && !(f && f.sealed && f.seal_token)) {
+        HP.toast("该桶批缺封存戳，禁止出具正式定级证", true);
+        return;
+      }
       try {
         await HP.api("/api/grades", {
           method: "POST",
           body: {
             ticket_code: document.getElementById("ticket_code").value.trim(),
-            fill_id: Number(document.getElementById("fill_id2").value),
-            as_shadow: document.getElementById("as_shadow").checked,
+            fill_id: Number(issueSel.value),
+            as_shadow: shadowChk.checked,
           },
         });
-        HP.toast("定级证已出具");
+        HP.toast(shadowChk.checked ? "影子定级证已入匣" : "正式定级证已出具（封存戳对齐）");
+        document.getElementById("ticket_code").value = "";
         refresh();
       } catch (e) {
         HP.toast(e.message, true);

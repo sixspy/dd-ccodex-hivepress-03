@@ -34,6 +34,15 @@
 
 正确性口径只能走甲乙中的一种且两边不得混用。
 
+## hivepress-03 锁册：钉死甲写法（未封存禁正式出证）
+
+题号 `hivepress-03`（细项：蜂业·摇蜜封桶定级）本轮锁定**甲写法**，不与乙路混用：
+
+- **落库事务**：`backend/grade_flow.py` 正式出证在 `store.write_transaction()`（`BEGIN IMMEDIATE`）内重新读取桶批并复核封存戳（`sealed=1` 且 `seal_token` 非空），校验与 `grade_tickets` 落表同一事务；缺封戳即回滚/空提交并写 `grade.deny_seal` 审计，正式定级区保持零新增行。影子证（显式 `as_shadow=true`）是独立可选通道，升正同样过该事务闸。
+- **令牌互斥**：封存写口（`drum_flow.seal_fill`）与定级出证/升正共用 `backend/mutex.py` 的 `seal:grade:fill:{fill_id}` 令牌；`guarded()` 以进程内按名锁 + DB 互斥行串行，同名活令牌对同一演员也判 409 并记 `lost` 痕迹。
+- **账实同屏**：`/api/grades` 每行带 `fill_sealed / fill_seal_token / fill_sealed_at / seal_aligned / misaligned`；定级页证号与封存戳同行渲染，错位正式证红标 `row-misaligned`，未封存选中时出证红闸且按钮禁用；总览/冷库页同步剔除错位证。
+- **验收册**：`pytest tests/hp_f03_need_seal.py tests/hp_f03_mirage_grade.py tests/hp_f03_race_grade.py`（16 项）；并发双请求脚本 `scripts/race_hp_f03_grade`（自起临时服务或 `HP_RACE_BASE_URL` 压测活服务）。
+
 ## 技术栈
 
 - FastAPI + SQLite + Vue 3（CDN）全中文 UI

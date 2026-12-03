@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -220,6 +221,23 @@ def write_journal(
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(DDL)
     conn.commit()
+
+
+@contextmanager
+def write_transaction(conn: sqlite3.Connection):
+    """hivepress-03 甲写法：显式 IMMEDIATE 写事务。
+
+    封存校验与正式定级证落表必须在同一事务内：进入即取得 SQLite 写锁，
+    业务内的封存戳复核与 INSERT 同成败；任何异常整体 ROLLBACK，
+    保证失败时正式定级区零新增行。
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def load_seed(conn: sqlite3.Connection) -> None:

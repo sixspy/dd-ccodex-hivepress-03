@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timezone
 
 from backend import store
-from backend.mutex import acquire, release, require_holder
+from backend.mutex import fill_seal_grade_lock, guarded
 from backend.policy import PolicyError, assert_session_closed
 
 
@@ -98,9 +98,7 @@ def draft_fill(
         raise PolicyError("超过蜜桶容量")
 
     lock_name = f"drum:{drum_id}"
-    acquire(conn, lock_name, actor)
-    try:
-        require_holder(conn, lock_name, actor)
+    with guarded(conn, lock_name, actor):
         now = datetime.now(timezone.utc).isoformat()
         status = "影子" if as_shadow else "草稿"
         cur = conn.execute(
@@ -128,13 +126,16 @@ def draft_fill(
             {"kg": kg_filled, "shadow": as_shadow},
         )
         conn.commit()
-    finally:
-        release(conn, lock_name, actor)
     return get_fill(conn, fid)
 
 
 def seal_fill(conn, fill_id: int, actor: str) -> dict:
-    """正式封桶：要求场次已结场；影子升正或草稿直接封存。"""
+    """正式封桶：要求场次已结场；影子升正或草稿直接封存。
+
+    hivepress-03：封桶盖戳与定级出证共用 ``seal:grade:fill:{fill_id}`` 令牌，
+    令牌临界区内以 IMMEDIATE 事务复核场次/状态并写封存戳、桶余量、审计，
+    与定级落库路径互斥且同口径账实一致。
+    """
     fill = get_fill(conn, fill_id)
     if not fill:
         raise LookupError("桶批不存在")
@@ -145,31 +146,50 @@ def seal_fill(conn, fill_id: int, actor: str) -> dict:
     )
     assert_session_closed(session)
 
-    lock_name = f"drum:{fill['drum_id']}"
-    acquire(conn, lock_name, actor)
-    try:
-        require_holder(conn, lock_name, actor)
-        now = datetime.now(timezone.utc).isoformat()
-        token = secrets.token_hex(8)
-        conn.execute(
-            """UPDATE drum_fills
-               SET sealed=1, seal_token=?, sealed_at=?, is_shadow=0, status='已封存'
-               WHERE id=?""",
-            (token, now, fill_id),
-        )
-        new_residual = float(fill["residual_kg"]) + float(fill["kg_filled"])
-        conn.execute(
-            """UPDATE drum_units
-               SET residual_kg=?, status=?, updated_at=?
-               WHERE id=?""",
-            (new_residual, "有蜜", now, fill["drum_id"]),
-        )
-        store.write_journal(
-            conn, actor, "fill.seal", f"fill:{fill_id}", {"seal_token": token}
-        )
-        conn.commit()
-    finally:
-        release(conn, lock_name, actor)
+    token_lock = fill_seal_grade_lock(fill_id)
+    drum_lock = f"drum:{fill['drum_id']}"
+    with guarded(conn, token_lock, actor):
+        with guarded(conn, drum_lock, actor):
+            with store.write_transaction(conn):
+                live = store.fetchone(
+                    conn, "SELECT * FROM drum_fills WHERE id=?", (fill_id,)
+                )
+                if not live:
+                    raise LookupError("桶批不存在")
+                if live["sealed"]:
+                    raise PolicyError("桶批已封存")
+                sess = store.fetchone(
+                    conn, "SELECT * FROM extract_sessions WHERE id=?", (live["session_id"],)
+                )
+                assert_session_closed(sess)
+
+                now = datetime.now(timezone.utc).isoformat()
+                token = secrets.token_hex(8)
+                cur = conn.execute(
+                    """UPDATE drum_fills
+                       SET sealed=1, seal_token=?, sealed_at=?, is_shadow=0, status='已封存'
+                       WHERE id=? AND sealed=0""",
+                    (token, now, fill_id),
+                )
+                if cur.rowcount != 1:
+                    raise PolicyError("桶批封存状态已变更，封存中止")
+                drum = store.fetchone(
+                    conn, "SELECT * FROM drum_units WHERE id=?", (live["drum_id"],)
+                )
+                new_residual = float(drum["residual_kg"]) + float(live["kg_filled"])
+                conn.execute(
+                    """UPDATE drum_units
+                       SET residual_kg=?, status=?, updated_at=?
+                       WHERE id=?""",
+                    (new_residual, "有蜜", now, live["drum_id"]),
+                )
+                store.write_journal(
+                    conn,
+                    actor,
+                    "fill.seal",
+                    f"fill:{fill_id}",
+                    {"seal_token": token},
+                )
     return get_fill(conn, fill_id)
 
 

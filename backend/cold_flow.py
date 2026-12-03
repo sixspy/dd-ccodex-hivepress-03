@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from backend import store
-from backend.mutex import acquire, release, require_holder
+from backend.mutex import guarded
 from backend.policy import PolicyError, assert_formal_ticket
 
 
@@ -78,9 +78,7 @@ def outbound_cut(
         raise PolicyError("扣余超过桶内余量")
 
     lock_name = f"drum:{drum_id}"
-    acquire(conn, lock_name, actor)
-    try:
-        require_holder(conn, lock_name, actor)
+    with guarded(conn, lock_name, actor):
         now = datetime.now(timezone.utc).isoformat()
         new_residual = float(drum["residual_kg"]) - float(kg_out)
         status = "空桶" if new_residual <= 1e-9 else "有蜜"
@@ -102,8 +100,6 @@ def outbound_cut(
             {"kg_out": kg_out, "residual": new_residual},
         )
         conn.commit()
-    finally:
-        release(conn, lock_name, actor)
     return get_cut(conn, cid)
 
 

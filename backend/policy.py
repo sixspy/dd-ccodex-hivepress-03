@@ -24,6 +24,19 @@ def assert_fill_sealed(fill: dict) -> None:
         raise PolicyError("桶批未封存，禁止出具正式定级证")
 
 
+# hivepress-03：封存戳 = sealed 标志 + 封存令牌，二者齐套才算账实相符
+SEAL_GATE_MESSAGE = "桶批未封存或缺封存戳令牌，禁止出具正式定级证"
+
+
+def has_seal_stamp(fill: dict) -> bool:
+    return bool(fill.get("sealed")) and bool(fill.get("seal_token"))
+
+
+def assert_seal_stamp(fill: dict) -> None:
+    if not has_seal_stamp(fill):
+        raise PolicyError(SEAL_GATE_MESSAGE)
+
+
 def assert_formal_ticket(ticket: dict) -> None:
     if ticket.get("is_shadow") or ticket.get("status") != "正式":
         raise PolicyError("须绑定正式定级证方可出库扣余")
